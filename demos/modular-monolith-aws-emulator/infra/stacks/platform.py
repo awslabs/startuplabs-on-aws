@@ -134,7 +134,8 @@ class PlatformStack(Stack):
             removal_policy=RemovalPolicy.SNAPSHOT if dep.is_prod else RemovalPolicy.DESTROY,
         )
         self.cluster.node.add_dependency(db_logs)
-        assert self.cluster.secret is not None
+        if self.cluster.secret is None:
+            raise RuntimeError("Aurora cluster has no generated secret")
 
         # Documents
         self.profiles = dynamodb.Table(

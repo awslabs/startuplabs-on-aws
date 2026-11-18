@@ -1,14 +1,14 @@
 diff --git a/infra/stacks/api.py b/infra/stacks/api.py
-index f3ed5d8..c664bc0 100644
+index 524a518..50aaaa9 100644
 --- a/infra/stacks/api.py
 +++ b/infra/stacks/api.py
-@@ -112 +112,4 @@ class ApiStack(Stack):
+@@ -113 +113,4 @@ class ApiStack(Stack):
 -                resources=[platform.assets.arn_for_objects("avatars/*")],
 +                resources=[
 +                    platform.assets.arn_for_objects("avatars/*"),
 +                    platform.assets.arn_for_objects("receipts/*"),
 +                ],
-@@ -271,0 +275,2 @@ class ApiStack(Stack):
+@@ -272,0 +276,2 @@ class ApiStack(Stack):
 +                f"AwsSolutions::AwsSolutions-IAM5[Resource::{self._export('AssetsBucket')}"
 +                "/receipts/*]": "Object keys under the receipts/ prefix only (orders module).",
 diff --git a/pyproject.toml b/pyproject.toml

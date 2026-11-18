@@ -17,7 +17,7 @@ import os
 import re
 import select
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs node, npx/cdk, uvx with fixed argv, no shell, no user input
 import sys
 import termios
 import time
@@ -203,7 +203,7 @@ def _cdk(ctx: Context, *args: str, log: Any) -> subprocess.Popen[str]:
            f"project={ctx.dep.project}"]  # fmt: skip
     log.write(f"\n$ {' '.join(cmd)}\n")
     log.flush()
-    return subprocess.Popen(  # noqa: S603
+    return subprocess.Popen(  # noqa: S603  # nosec B603 - fixed argv, no shell, no user input
         cmd, cwd=ROOT, env=_env(ctx), stdout=log, stderr=subprocess.STDOUT, text=True
     )
 
@@ -348,7 +348,10 @@ def rollout(ctx: Context, yes: bool, skip_smoke: bool) -> int:
 
         # toolchain
         pre[1].begin()
-        node = subprocess.run(["node", "-v"], capture_output=True, text=True, check=False)  # noqa: S607
+        node_bin = shutil.which("node") or "node"
+        node = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell, no user input
+            [node_bin, "-v"], capture_output=True, text=True, check=False
+        )
         node_v = node.stdout.strip() or "missing"
         major = int(re.sub(r"\D", "", node_v.split(".")[0]) or 0)
         if not shutil.which("npx") or major < 18:
@@ -380,7 +383,7 @@ def rollout(ctx: Context, yes: bool, skip_smoke: bool) -> int:
         # bundle
         pre[3].begin("uv pip install --python-platform aarch64-manylinux2014")
         live.update(render_pre())
-        b = subprocess.run(
+        b = subprocess.run(  # nosec B603 - fixed argv, no shell, no user input
             [sys.executable, "-m", "infra.build_lambda"], cwd=ROOT, capture_output=True,
             text=True, check=False,
         )  # fmt: skip
@@ -402,7 +405,7 @@ def rollout(ctx: Context, yes: bool, skip_smoke: bool) -> int:
             uvx = shutil.which("uvx") or "uvx"
             cmd = [uvx, "-q", "-p", "3.12", "pip-audit", "-r", reqs, "--disable-pip",
                    "--no-deps", "--progress-spinner", "off"]  # fmt: skip
-            a = subprocess.Popen(  # noqa: S603
+            a = subprocess.Popen(  # noqa: S603  # nosec B603 - fixed argv, no shell, no user input
                 cmd,
                 cwd=ROOT,
                 stdout=log,

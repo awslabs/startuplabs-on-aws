@@ -69,7 +69,8 @@ class ApiStack(Stack):
     ) -> None:
         super().__init__(scope, cid, **kwargs)
         removal = RemovalPolicy.RETAIN if dep.is_prod else RemovalPolicy.DESTROY
-        assert platform.cluster.secret is not None
+        if platform.cluster.secret is None:
+            raise RuntimeError("Aurora cluster has no generated secret")
 
         env = {
             "APP_PLATFORM_TARGET": "aws",

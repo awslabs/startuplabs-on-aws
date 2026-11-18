@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs uv with fixed argv, no shell, no user input
 import sys
 
 from infra.settings import LAMBDA_BUILD, ROOT
 
 
 def run(*cmd: str) -> None:
-    subprocess.run(cmd, cwd=ROOT, check=True)  # noqa: S603
+    subprocess.run(cmd, cwd=ROOT, check=True)  # noqa: S603  # nosec B603 - fixed argv, no shell, no user input
 
 
 def main() -> int:
