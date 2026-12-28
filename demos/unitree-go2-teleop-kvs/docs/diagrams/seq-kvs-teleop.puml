@@ -1,0 +1,78 @@
+@startuml seq-kvs-teleop
+!include _style.iuml
+!include AWSPuml/General/User.puml
+!include AWSPuml/General/Client.puml
+!include AWSPuml/SecurityIdentityCompliance/IdentityAccessManagementRole.puml
+!include AWSPuml/Analytics/KinesisVideoStreams.puml
+!include AWSPuml/InternetOfThings/IoTCore.puml
+!include AWSPuml/InternetOfThings/IoTThingGeneric.puml
+
+title Go2 teleop over KVS WebRTC: boot, join, drive, stop
+
+autonumber "<b>0 "
+
+participant "$AWSImg(User)\n<b>Operator</b>" as op
+box "Operator network" #FAFBFC
+participant "$AWSImg(Client)\n<b>drive</b>\nKVS viewer" as drive
+end box
+box "AWS Cloud, sa-east-1" #FFFFFF
+participant "$AWSImg(IdentityAccessManagementRole)\n<b>STS + IAM</b>\noperator role" as sts
+participant "$AWSImg(KinesisVideoStreams)\n<b>KVS signaling</b>\ngo2-teleop-go2-lab" as kvs
+participant "$AWSImg(IoTCore)\n<b>IoT credentials</b>\nprovider" as cp
+end box
+box "Robot site LAN" #FAFBFC
+participant "$AWSImg(Client)\n<b>bridge</b>\nKVS master" as bridge
+participant "$AWSImg(IoTThingGeneric)\n<b>Unitree Go2</b>\nsport service" as go2
+end box
+
+== 1. Bridge boot (robot side, runs first) ==
+bridge -> go2 : connect backend\n<<dds>> ChannelFactoryInitialize(iface)\n<<webrtc>> RobotConnection.from_env() (LocalSTA / LocalAP)
+bridge -> cp : GET /role-aliases/go2-teleop-go2-lab-robot/credentials\nmTLS with the thing's X.509 cert, header x-amzn-iot-thingname
+cp --> bridge : temporary credentials, 1 h (cached, refreshed 5 min early)
+bridge -> kvs : GetSignalingChannelEndpoint(Role=MASTER), GetIceServerConfig
+kvs --> bridge : wss + https endpoints, TURN URIs and credentials
+bridge -> kvs : open wss (SigV4 presigned, X-Amz-ChannelARN)\n<b>ConnectAsMaster</b>
+note over kvs : The robot role can only ConnectAsMaster on this channel,\nand only for credentials-iot:ThingName = go2-lab.
+
+== 2. Operator joins ==
+op -> drive : go2-teleop drive ~--thing go2-lab ~--region sa-east-1
+drive -> sts : sts:AssumeRole go2-teleop-go2-lab-operator (1 h, auto-renew)
+sts --> drive : temporary credentials
+drive -> kvs : GetSignalingChannelEndpoint(Role=VIEWER), GetIceServerConfig(ClientId)
+drive -> kvs : open wss with X-Amz-ClientId = go2-op-<hex>\n<b>ConnectAsViewer</b>
+drive -> drive : createDataChannel cmd (unordered, maxRetransmits 0)\ncreateDataChannel ctl (reliable)\ngather ICE candidates
+drive -> kvs : SDP_OFFER
+kvs -> bridge : SDP_OFFER (senderClientId go2-op-<hex>)
+bridge -> bridge : new RTCPeerConnection for this viewer,\ngather ICE, createAnswer
+bridge -> kvs : SDP_ANSWER (recipientClientId go2-op-<hex>)
+kvs -> drive : SDP_ANSWER
+drive <-> bridge : ICE checks, DTLS, SCTP\ndirect UDP, or relayed by KVS TURN
+note over drive, bridge : About 11 s on first connect (aiortc gathers every\ncandidate before sending the offer and the answer).
+bridge ->> drive : ctl: status every 1 s (owner, counters, backend)
+
+== 3. Drive ==
+note over drive, bridge : Live video: watch joins as a second viewer (steps 7 to 19)\nand gets the camera as an H.264 track.\nWith drive --via iot, commands use IoT Core MQTT.
+loop while an arrow key is held (drive sends 20 Hz, 2 Hz when idle)
+  op -> drive : arrow key
+  drive ->> bridge : cmd: {"v":1, "seq":n, "vx", "vy", "vyaw"}
+  bridge -> bridge : decode, lease check, drop stale seq, clamp to 0.5 / 0.3 / 0.8
+  bridge -> go2 : SportClient.Move(vx, vy, vyaw), re-sent every 50 ms
+end
+opt action key (u, l, b, r, x), move key (1 to 5) or camera key (space, v)
+  drive -> bridge : ctl: {"v":1, "seq":n, "action":"stand_up"}
+  bridge -> go2 : StandUp()
+end
+alt no command for 0.3 s
+  bridge -> go2 : StopMove() (watchdog, once)
+else peer connection failed, closed or disconnected
+  bridge -> bridge : session_lost(go2-op-<hex>): clear target, release lease
+  bridge -> go2 : StopMove()
+end
+
+== 4. Quit ==
+op -> drive : q
+drive -> bridge : ctl: {"action":"stop"}
+bridge -> go2 : StopMove()
+drive -> drive : close peer connection and wss
+note over kvs : $fail("Denied (403):") operator credentials as master,\nrobot credentials as viewer, a certificate asking\nfor another thing name.
+@enduml

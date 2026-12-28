@@ -1,0 +1,10 @@
+{
+  "app": ".venv/bin/python app.py",
+  "context": {
+    "@aws-cdk/core:newStyleStackSynthesis": true,
+    "region": "sa-east-1",
+    "operator_roles": [
+      "Admin"
+    ]
+  }
+}

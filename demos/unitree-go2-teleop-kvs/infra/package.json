@@ -1,0 +1,7 @@
+{
+  "name": "go2-teleop-infra",
+  "private": true,
+  "devDependencies": {
+    "aws-cdk": "2.1151.0"
+  }
+}

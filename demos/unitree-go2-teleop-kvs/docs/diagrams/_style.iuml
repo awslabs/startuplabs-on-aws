@@ -1,0 +1,56 @@
+' Shared style for the go2-teleop sequence and flow diagrams.
+' Icons: awslabs/aws-icons-for-plantuml v23.1, loaded from GitHub when rendering.
+
+!define AWSPuml https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/v23.1/dist
+!include AWSPuml/AWSCommon.puml
+
+hide footbox
+skinparam style strictuml
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam BoxPadding 8
+
+<style>
+sequenceDiagram {
+  message { MaximumWidth 420 }
+  note { MaximumWidth 300 }
+}
+</style>
+
+skinparam participant {
+    BackgroundColor AWS_BG_COLOR
+    BorderColor AWS_BORDER_COLOR
+    RoundCorner 0
+}
+skinparam sequence {
+    ArrowThickness 1.6
+    ArrowColor #0F141A
+    LifeLineBorderColor #8C9BAB
+    LifeLineBackgroundColor #E9EDF1
+    BoxBorderColor #8C9BAB
+    BoxBackgroundColor #FAFBFC
+    MessageAlignment left
+    GroupBorderColor #5A6B7B
+    GroupBackgroundColor #F2F4F7
+    GroupHeaderFontColor #0F141A
+    StereotypeFontColor #5A6B7B
+    StereotypeFontSize 10
+}
+skinparam Note {
+    TextAlignment left
+    FontColor #0F141A
+    FontSize 11
+    BackgroundColor #FFF5E0
+    BorderColor #FF6200
+}
+skinparam title {
+    FontSize 15
+    FontStyle bold
+    FontColor #0F141A
+}
+
+' Failure text in red
+!function $fail($t)
+!return "<color:#D13212><b>" + $t + "</b></color>"
+!endfunction
