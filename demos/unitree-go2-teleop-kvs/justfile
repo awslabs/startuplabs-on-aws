@@ -1,0 +1,137 @@
+# go2-teleop. `just` lists every recipe.
+#
+# Defaults; override per shell:
+#   GO2_THING=go2-lab GO2_REGION=sa-east-1 AWS_PROFILE=... just drive
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+thing := env("GO2_THING", "go2-lab")
+region := env("GO2_REGION", "sa-east-1")
+profile := env("AWS_PROFILE", "")
+profile_flag := if profile == "" { "" } else { "--profile " + profile }
+home := env("GO2_TELEOP_HOME", env("HOME") / ".go2teleop")
+py := ".venv/bin/python"
+cli := ".venv/bin/go2-teleop"
+cdk := "cd infra && npx cdk"
+cdk_ctx := "-c thing=" + thing + " -c region=" + region
+
+# List recipes
+default:
+    @just --list --unsorted
+
+# ---------------------------------------------------------------- setup
+
+# Create .venv and install go2-teleop with test deps (`just install webrtc` adds the Unitree WebRTC SDK)
+install extra="":
+    @command -v uv >/dev/null || { echo "uv not found: https://docs.astral.sh/uv/"; exit 1; }
+    [ -x {{py}} ] || uv venv -q -p 3.12 .venv
+    uv pip install -q -p .venv -e ".[dev,watch{{ if extra == "webrtc" { ",webrtc" } else { "" } }}]"
+    @echo "installed into .venv{{ if extra == "webrtc" { " (with webrtc; needs portaudio: brew install portaudio)" } else { "" } }}"
+
+# Create infra/.venv, install the CDK app deps and the pinned CDK CLI
+install-infra:
+    cd infra && { [ -x .venv/bin/python ] || python3.12 -m venv .venv; } && .venv/bin/pip install -q -r requirements.txt && npm install --silent
+
+# ---------------------------------------------------------------- tests
+
+# Unit, MQTT end-to-end and CLI tests (needs mosquitto: brew install mosquitto)
+test *args:
+    {{py}} -m pytest -q {{args}}
+
+# CDK stack tests, including cdk-nag
+test-infra:
+    cd infra && .venv/bin/python -m pytest -q
+
+# Ask the robot, over the Ethernet cable, for its Wi-Fi address (stop the bridge first)
+robot-ip *args:
+    {{py}} scripts/robot_net.py ip {{args}}
+
+# Can this Mac reach the robot at its Wi-Fi address? Does not move the robot
+robot-check ip:
+    {{py}} scripts/robot_net.py check {{ip}}
+
+# Every offline test
+test-all: test test-infra
+
+# Live check of the KVS path against the deployed stack (fake bridge, no robot)
+live-check-kvs:
+    {{py}} scripts/live_check_kvs.py --thing {{thing}} --region {{region}} {{profile_flag}}
+
+# Live check of the IoT Core path against the deployed stack (fake bridge, no robot)
+live-check-iot:
+    {{py}} scripts/live_check.py --thing {{thing}} --region {{region}} {{profile_flag}}
+
+# Both live checks
+live-check: live-check-kvs live-check-iot
+
+# ---------------------------------------------------------------- infra
+
+# Synthesize the stack (runs cdk-nag)
+synth:
+    {{cdk}} synth {{cdk_ctx}} --quiet
+
+# Show what a deploy would change
+diff:
+    {{cdk}} diff {{cdk_ctx}}
+
+# Deploy stack go2-teleop-<thing> (review `just diff` first)
+deploy:
+    aws sts get-caller-identity {{profile_flag}} --query Arn --output text
+    {{cdk}} deploy {{cdk_ctx}}
+
+# Delete stack go2-teleop-<thing> (run `just revoke` first)
+destroy:
+    @read -r -p "Destroy stack go2-teleop-{{thing}} in {{region}}? Revoke the certificate first (just revoke). [y/N] " a; [[ $a == [yY] ]] || { echo "aborted"; exit 1; }
+    {{cdk}} destroy {{cdk_ctx}} --force
+
+# ---------------------------------------------------------------- robot identity
+
+# Issue the robot certificate and write ~/.go2teleop/<thing>/
+provision:
+    {{py}} scripts/provision_robot.py --thing {{thing}} --region {{region}} {{profile_flag}}
+
+# Rewrite only config.json after the stack changed
+update-config:
+    {{py}} scripts/provision_robot.py --thing {{thing}} --region {{region}} {{profile_flag}} --update-config
+
+# Revoke and delete the robot certificate
+revoke:
+    @read -r -p "Revoke the certificate of thing {{thing}} in {{region}}? The bridge stops working until just provision. [y/N] " a; [[ $a == [yY] ]] || { echo "aborted"; exit 1; }
+    {{py}} scripts/provision_robot.py --thing {{thing}} --region {{region}} {{profile_flag}} --revoke
+
+# Fetch the Go2 AES key (firmware 1.1.15+); prompts for your Unitree password, never paste it in chat
+aes-key email serial:
+    .venv/bin/unitree-fetch-aes-key --email {{email}} --device-type Go2 --sn {{serial}}
+
+# ---------------------------------------------------------------- run
+
+# Bridge on the robot side: just bridge [webrtc|dds|fake] [kvs|iot|both] [extra flags]
+bridge backend="webrtc" via="kvs" *args:
+    {{cli}} bridge --thing {{thing}} --backend {{backend}} --via {{via}} {{args}}
+
+# Bridge with the fake backend, to rehearse the AWS side without a robot
+bridge-fake via="kvs" *args:
+    {{cli}} bridge --thing {{thing}} --backend fake --via {{via}} {{args}}
+
+# Bridge for a Go2 EDU on the cable network: just bridge-dds en7
+bridge-dds interface via="kvs":
+    {{cli}} bridge --thing {{thing}} --backend dds --interface {{interface}} --via {{via}}
+
+# Drive with the arrow keys: just drive [kvs|iot] [extra flags, e.g. -v]
+drive via="kvs" *args:
+    {{cli}} drive --thing {{thing}} --region {{region}} --via {{via}} {{profile_flag}} {{args}}
+
+# Live camera window over KVS WebRTC: just watch [--relay]. The bridge must run with kvs or both
+watch *args:
+    {{cli}} watch --thing {{thing}} --region {{region}} {{profile_flag}} {{args}}
+
+# Follow the step log of bridge and drive in a third terminal
+logs lines="20":
+    @mkdir -p -m 700 "{{home}}" && touch "{{home}}/bridge.log" "{{home}}/drive.log"
+    tail -q -n {{lines}} -F "{{home}}/bridge.log" "{{home}}/drive.log"
+
+# ---------------------------------------------------------------- docs
+
+# Render the sequence and flow diagrams (needs plantuml)
+diagrams:
+    docs/diagrams/render.sh

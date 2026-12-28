@@ -1,0 +1,105 @@
+@startuml flow-command-path
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #0F141A
+skinparam ActivityDiamondBackgroundColor #FFF5E0
+skinparam ActivityDiamondBorderColor #FF6200
+skinparam ArrowColor #0F141A
+skinparam SwimlaneTitleFontStyle bold
+skinparam SwimlaneBorderColor #8C9BAB
+skinparam NoteBackgroundColor #FFF5E0
+skinparam NoteBorderColor #FF6200
+skinparam title {
+    FontSize 15
+    FontStyle bold
+    FontColor #0F141A
+}
+title Command path: key press to SportClient call, with the bridge safety gates
+
+|drive (Mac terminal)|
+start
+:curses key event;
+if (arrow, w, a, s or d?) then (motion)
+  :hold the axis 0.55 s after the first press,
+  0.12 s after each repeat;
+  :velocity = axis x speed scale (+/-);
+  :send on **cmd** every 50 ms
+  (unordered, no retransmit)
+  {"v":1, "seq":n, "vx", "vy", "vyaw"};
+else (action key)
+  :send on **ctl** (reliable)
+  {"v":1, "seq":n, "action":...}
+  u stand_up, l stand_down, b balance_stand,
+  r recovery_stand, x stop,
+  1 hello, 2 sit, 3 stretch, 4 heart, 5 dance1,
+  space stop + photo, v video;
+endif
+note right
+  Idle: zero velocity at 2 Hz,
+  so the session keeps its lease.
+end note
+
+|bridge: message handler|
+:message on the data channel,
+session = viewer client id;
+if (valid? v = 1, seq >= 0,
+finite numbers, known action) then (no)
+  :drop (rejected_invalid);
+  end
+else (yes)
+endif
+if (another session holds the lease
+(heard from in the last 2 s)?) then (yes)
+  if (action = stop?) then (yes)
+    :clear target, queue stop
+    (any authorized operator can stop);
+  else (no)
+    :drop (rejected_lease);
+    end
+  endif
+else (no)
+  :this session holds the controls;
+  if (seq <= last seq of this session?) then (yes)
+    :drop (rejected_stale);
+    end
+  else (no)
+  endif
+  :record seq, renew the 2 s lease;
+  if (action?) then (yes)
+    :queue the action;
+  else (motion)
+    :clamp to vx 0.5 m/s, vy 0.3 m/s,
+    vyaw 0.8 rad/s; store target + time;
+  endif
+endif
+
+|bridge: worker, every 50 ms|
+:run queued actions
+(StopMove, StandUp, StandDown,
+BalanceStand, RecoveryStand,
+moves 1 to 5 on their own thread);
+if (target newer than 0.3 s,
+not zero, no built-in move
+or sitting?) then (yes)
+  |Unitree Go2|
+  :SportClient.Move(vx, vy, vyaw);
+else (no)
+  |bridge: worker, every 50 ms|
+  if (was moving?) then (yes)
+    |Unitree Go2|
+    :SportClient.StopMove(), once
+    (watchdog);
+  else (no)
+  endif
+endif
+|bridge: worker, every 50 ms|
+stop
+note right
+  Peer connection failed, closed or
+  disconnected: session_lost() clears
+  the target, releases the lease and
+  queues StopMove. Damp is never called.
+end note
+@enduml
